@@ -1,9 +1,20 @@
 {
   "name": "ashr",
   "version": "0.1.0",
+  "description": "Phone-in-the-loop approval supervisor for AI coding agents (experimental, Node 24, no npm dependencies).",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ethan-da-Tech-Wizard/ashr.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Ethan-da-Tech-Wizard/ashr/issues"
+  },
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "hub": "node hub/server.mjs",
     "hub:tunnel": "bash scripts/hub-tunnel.sh",

@@ -1,0 +1,28 @@
+# Runs the repo's own tests (Node built-in runner, no npm install). A green run means
+# those tests passed on that OS with Node 24, nothing more. One skipped test needs a
+# separate git-secret-shield checkout and is skipped here.
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: node 24 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Tests (scratch HOME and TMPDIR)
+        run: |
+          scratch=$(mktemp -d)
+          mkdir "$scratch/home" "$scratch/tmp"
+          HOME="$scratch/home" TMPDIR="$scratch/tmp" node --test test/*.test.mjs
