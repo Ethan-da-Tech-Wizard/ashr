@@ -1,146 +1,78 @@
 # ashr
 
-**Keeps your coding agents in order.**
-Safe commands pass on their own. Risky ones buzz your phone. One swipe answers.
+A small phone-in-the-loop supervisor for coding agents. A hub on your laptop receives each "can I run this?" request from a coding agent, scores the command with a rule-based guard, lets low-risk ones through, and sends medium and high-risk ones to a phone web app where you allow or deny with a swipe.
 
-Built at SunHacks 2026 by Zazu and Ethan.
-
-> **Start here, team**
-> - This page is the plan. Scroll down.
-> - Your tasks are in [Issues](https://github.com/zazmattaz-debug/ashr/issues). Each one has an owner and a "done when".
-> - Three commands keep us out of each other's way. Rules for you and your coding agents: [AGENTS.md](AGENTS.md).
->   - `npm run task -- ethan/<thing>` starts a branch from the latest main, in its own folder.
->   - `npm run sync` pulls in the latest main, runs the tests and warns if we edit the same files.
->   - `npm run ship` pushes and prints the pull request link.
->
-> **Get going in 1 minute (any laptop with Node 24 and git):**
-> ```bash
-> git clone https://github.com/zazmattaz-debug/ashr.git && cd ashr && npm test
-> ```
-> **Use any tool you like.** VS Code, Cursor, ChatGPT in the browser, any agent, or plain typing. The only shared rules: work on a branch, keep the tests green, open a PR. GitHub runs the tests on every PR.
-> Zero install: press `.` on the repo page to edit in the browser (github.dev).
-> Want a free coding agent? Gemini CLI works with a Google account:
-> ```bash
-> npm install -g @google/gemini-cli && gemini
-> ```
-> Sign in with Google when it asks, then type: `do issue #1`.
-> Gemini, Codex and Claude Code all pick up the repo rules (GEMINI.md, AGENTS.md, CLAUDE.md), so nobody re-explains them.
-
-**The name.** ashr comes from *Asha*, the Zoroastrian idea of truth and order. The magi kept a sacred fire burning as its symbol. ashr keeps that fire for your agents: everything stays in order, and nothing harmful gets through.
+**Status:** experimental prototype (version 0.1.0, started as a hackathon project). The guard is a set of string and regex heuristics, not a sandbox. Read [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for the known gaps before relying on it.
 
 <p align="center">
-  <img src="docs/demo.gif" width="300" alt="ashr live stage demo: mobile triage for coding agents" /><br/>
-  <em>Live mobile demo: auto-allow safe tasks, swipe-allow medium risk, AI Explain with Gemini & Grok, and fire-deny .env secret exfiltration.</em>
+  <img src="docs/demo.gif" width="300" alt="ashr demo: mobile triage for coding agents" />
 </p>
-
-> 🎬 **Full Demo Video:** [`docs/demo.mp4`](docs/demo.mp4) (48s, H.264, 430x932)  
-> **60-second animation:** [`docs/demo-60s-sound.mp4`](docs/demo-60s-sound.mp4) (1920x1080, captions, voice-over, sound effects, music). A silent copy is [`docs/demo-60s.mp4`](docs/demo-60s.mp4). Re-record with `python3 demo/record.py`, then re-mix with `python3 demo/sound.py --mix`.  
-> 🎤 **2-Minute Stage Pitch & Slides:** [`docs/PITCH.md`](docs/PITCH.md) · [`docs/plan/index.html`](docs/plan/index.html)
 
 <p align="center">
-  <img src="docs/plan/ui-1-inbox.png" width="230" alt="Inbox: 2 need you" />
-  <img src="docs/plan/ui-2-swipe.png" width="230" alt="Swipe right to allow" />
-  <img src="docs/plan/ui-3-deny.png" width="230" alt="Deny with a reason" />
+  <img src="docs/plan/ui-1-inbox.png" width="200" alt="Inbox" />
+  <img src="docs/plan/ui-2-swipe.png" width="200" alt="Swipe right to allow" />
+  <img src="docs/plan/ui-3-deny.png" width="200" alt="Deny with a reason" />
 </p>
 
-## The problem
+## What it does
 
-- You run 3 or more coding agents at once.
-- One stops to ask "can I run this?" and waits for 20 minutes.
-- You only find out when you walk back to the laptop.
+- The hub (`hub/`) runs on the laptop. Claude Code reaches it through its HTTP hooks (`hooks/claude-settings.json`); a Gemini hook script is also included.
+- The guard (`guard/`) sorts each request into low, medium or high risk. Low risk (tests, reads, edits inside the working folder) is allowed with no ping. Medium (installs, pushes, network calls) and high (deletes, `.env`, key-like strings) go to the phone.
+- The phone app (`app/`) is a static web page. Pair it by scanning the QR code the hub prints; each code works once.
+- Optional extras: ntfy push alerts, an AI "what is this?" explanation using your own Gemini or Grok key, a hash-chained audit log that can be sent to an S3 bucket, and a tmux helper that opens one git worktree per agent.
+- Node 24 built-ins only. There are no npm dependencies.
 
-## Why not Herdr?
+## Install and run
 
-Herdr is a real app with 51k GitHub stars. It already puts your agents on your phone.
-We read 208 Reddit comments and its GitHub issues. Here is what people complain about, and what ashr does instead.
+Requires Node 24 or newer and git.
 
-![Herdr vs ashr](docs/plan/plan-vs.png)
+```bash
+git clone https://github.com/Ethan-da-Tech-Wizard/ashr.git
+cd ashr
+npm test        # run the test suite
+npm run hub     # start the hub and print a pairing QR code
+```
 
-- **It guesses.** Herdr reads screen text to tell if an agent is stuck. Users file bugs when it guesses wrong.
-- **We ask.** ashr uses Claude Code's built-in hooks, so it knows for sure.
-- **It pings for everything.** People lose track at 12 or more agents.
-- **We filter.** The guard says yes to safe commands by itself.
+Other commands (see `package.json`):
 
-## How it works
+- `npm run pair` prints a fresh pairing code for another phone.
+- `npm run fake` sends fake agent requests so you can try the phone UI.
+- `npm run hub:tunnel` starts the hub and opens a Cloudflare quick tunnel so a phone off your Wi-Fi can reach it. This needs `cloudflared` installed and sends traffic through a public URL.
+- `bash scripts/start-agents.sh auth nav` opens agent worktrees in tmux.
+- Phone UI only, with fake data: `python3 -m http.server 7780 -d app`, then open `/?demo=1`.
+- The HTTP API is described in [docs/CONTRACT.md](docs/CONTRACT.md).
 
-![How it connects](docs/plan/plan-arch.png)
+Optional environment: `ASHR_NTFY_TOPIC` (push alerts through the public ntfy.sh service), Gemini/Grok keys in `~/.config/ashr/keys.env` or environment variables (explanations are sent to those providers), `ASHR_AWS_VAULT_BUCKET` with AWS credentials (audit log upload; without them it runs in dry-run mode).
 
-- The hub runs on the laptop.
-- Claude Code tells the hub before every command.
-- The phone reaches the hub through a Cloudflare tunnel, so venue Wi-Fi can't block it.
-- Each agent works in its own git worktree, so agents never overwrite each other.
-
-## The guard
-
-![Guard levels](docs/plan/plan-guard.png)
-
-- **Low:** tests, reads, edits inside its own folder. Allowed with no ping.
-- **Medium:** installs, pushes, network calls. One swipe.
-- **High:** deletes, `.env`, leaked keys. Red card with the reasons.
-
-## Who does what
-
-![Team split](docs/plan/plan-team.png)
-
-- Zazu owns `app/`, the demo and the pitch.
-- Ethan owns `hub/`, `guard/` and the security story.
-- Both follow [AGENTS.md](AGENTS.md). Any coding agent reads it.
-
-## The demo
-
-![90-second demo](docs/plan/plan-demo.png)
-
-<p align="center">
-  <img src="docs/plan/ui-4-herd.png" width="250" alt="The herd and the guard log" />
-  <img src="docs/plan/ui-5-talk.png" width="250" alt="Talk to an agent" />
-</p>
-
-## Run it
+## Tests
 
 ```bash
 npm test
 ```
 
-```bash
-npm run hub
-```
+Observed on a fresh clone, 2026-11-21, Node 24.22.1: 219 tests, 218 pass, 0 fail, 1 skipped. The skipped test (`real git-secret-shield flags what the regexes miss`) compares the guard with a separate checkout of [git-secret-shield](https://github.com/Ethan-da-Tech-Wizard/git-secret-shield) and only runs when you point at one:
 
 ```bash
-bash scripts/start-agents.sh auth nav
+git clone https://github.com/Ethan-da-Tech-Wizard/git-secret-shield ../git-secret-shield
+npm run test:shield
 ```
 
-- `npm run hub` prints a QR code. Scan it with your phone. Each code works once.
-- `npm run hub:tunnel` starts the real hub with an automatic Cloudflare tunnel for access anywhere on cellular, hotspot, or remote networks.
-- `npm run pair` prints a fresh code for a second phone.
-- `npm run demo` / `npm run demo:tunnel` runs the full stage demo through a public Cloudflare link.
-- `npm run record` renders a fresh [docs/demo.mp4](docs/demo.mp4) and [docs/demo.gif](docs/demo.gif) using headless Chromium and FFmpeg.
-- `start-agents.sh` opens multi-agent worktrees (Claude, Gemini, Grok) inside tmux.
-- See only the phone UI with fake data: `python3 -m http.server 7780 -d app`, then open `/?demo=1`.
-- The full API is in [docs/CONTRACT.md](docs/CONTRACT.md).
+With that checkout in place the same run showed 219 of 219 passing. These are the author's own tests, not an independent audit.
 
-## What We Built at SunHacks 2026
+## Limits
 
-- **Zero npm dependencies:** Pure Node 24 native WebSocket, fetch, HTTP server, and crypto.
-- **AI Quick Explain:** Real-time Gemini 2.5 Flash and Grok-2 plain-English explanations in the "What is this?" drawer.
-- **Screen-Off Phone Alerts:** Real-time buzz alerts via lightweight ntfy push (`NTFY_TOPIC=...`).
-- **AWS SigV4 Immutable Audit Vault:** Cryptographically hash-chained decisions signed and recorded with 100% offline $0 bill guarantee.
-- **Fuzz-Hardened Guard Dog:** Protected against malformed JSON, 1MB+ body floods, curl exfiltration, and socket disconnects.
-- **Stage Pitch & Media:** 2-minute stage pitch guide ([docs/PITCH.md](docs/PITCH.md)) and automated video generator ([scripts/record-video.mjs](scripts/record-video.mjs)).
+- The guard judges strings. Obfuscated commands, scripts that run later and renamed binaries can be scored low and run without asking.
+- Anyone holding the pairing token can approve commands and type into agent terminals. The token is in the pairing URL and does not expire while the hub runs.
+- The hub listens on all interfaces; the LAN pairing URL is plain HTTP. A tunnel exposes the login page on a public URL.
+- Approval history is kept in memory (last 50) and is lost on restart.
+- Agent worktrees isolate files, not processes.
+- The laptop must stay awake and online for approvals to work.
+- Features that call outside services (ntfy, Gemini, Grok, S3, Cloudflare) need network access and your own accounts or keys.
+- Planned but not done: one token per agent, read-only phone tier.
 
-## What's Next
+## AI assistance
 
-- Real Claude Code, Gemini CLI, and Grok autonomous execution hooks.
-- One token per agent instead of one shared pairing token.
-
-## Projects by Ethan-da-Tech-Wizard
-
-This repository is part of a suite of systems, tools, and experiments maintained at [github.com/Ethan-da-Tech-Wizard](https://github.com/Ethan-da-Tech-Wizard):
-
-- [ashr](https://github.com/Ethan-da-Tech-Wizard/ashr) — Phone-in-the-loop agent supervisor.
-- [space_map](https://github.com/Ethan-da-Tech-Wizard/space_map) — Spatial computing & treemap disk engine in C++20 and Qt6.
-- [lucy-compatibility](https://github.com/Ethan-da-Tech-Wizard/lucy-compatibility) — Minecraft mod compatibility checker & Radical Red registry audit.
-- [twu-wasm-engine](https://github.com/Ethan-da-Tech-Wizard/twu-wasm-engine) — WebAssembly sandbox execution engine & celestial simulation in Rust.
-- [lantern-runelite-remote](https://github.com/Ethan-da-Tech-Wizard/lantern-runelite-remote) — View and control your RuneLite window from iOS.
+Much of this code, its tests and its documentation was written with AI coding assistants under the author's direction and review.
 
 ## License
 
@@ -150,4 +82,3 @@ Dual-licensed under either of:
 - MIT License ([LICENSE-MIT](LICENSE-MIT))
 
 at your option.
-
