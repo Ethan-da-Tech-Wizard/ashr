@@ -109,7 +109,7 @@ test('signS3Request canonical header normalization, sorting, and S3 defaults', (
   assert.equal(authMatch[2].length, 64);
 });
 
-test('recordDecisionToVault offline dry-run mode ($0 cost guarantee)', async () => {
+test('recordDecisionToVault offline dry-run mode (no upload when unconfigured)', async () => {
   resetVaultChain();
   const event = { sessionId: 'sess-1', tool: 'Bash', summary: 'rm -rf /', risk: 'high', decision: 'deny' };
 

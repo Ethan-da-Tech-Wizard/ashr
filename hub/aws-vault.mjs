@@ -1,6 +1,7 @@
-// Zero-dependency AWS S3 Tamper-Proof Audit Vault for ashr.
+// Optional AWS S3 audit log for ashr (hash-chained, so edits to stored records are detectable; not tamper-proof).
 // Built for SunHacks 2026 (Amazon sponsor prize track).
-// $0 budget guarantee: falls back to zero-cost offline dry-run if credentials or bucket are unset.
+// Off by default: with no bucket or credentials it falls back to a dry-run that uploads nothing.
+// Turning it on sends records to AWS (network, your own account, possible cost).
 // Hand-rolled AWS Signature V4 (no SDK), keeping the hub dependency-free.
 //
 // How it fits: routes.hookPermission (auto-allow) and routes.apiDecide (phone decision) call
@@ -201,7 +202,7 @@ export async function recordDecisionToVault(decisionEvent = {}, options = {}) {
   // Key layout: audit/<date>/<session>-<ms timestamp>-<8 hash chars>.json, unique per record.
   const objectKey = `audit/${dateStr}/${decisionEvent.sessionId || 'agent'}-${timestamp}-${recordHash.slice(0, 8)}.json`;
 
-  // Zero-cost guarantee: If bucket or credentials are not configured, log in dry-run mode without billing
+  // Not configured: dry-run, nothing is uploaded and no AWS call is made
   if (!bucket || !accessKey || !secretKey) {
     return {
       ok: true,
