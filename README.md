@@ -29,6 +29,12 @@ npm test        # run the test suite
 npm run hub     # start the hub and print a one-time pairing link
 ```
 
+### Visual Walkthrough & Execution Previews
+
+![Phone Approval Supervisor](docs/assets/ashr_phone_approval_flow.svg)
+
+![Risk Evaluator Pattern Barrier](docs/assets/ashr_terminal_guard.svg)
+
 Real output of `npm run hub` (2026-11-21, Node 24.22.1; the pairing token and LAN address are removed here):
 
 ```text
@@ -38,6 +44,23 @@ Pair your phone (one time, 10 min): http://<lan-ip>:7792/?pair=<token>
 
 (install qrencode for a terminal QR code)
 ```
+
+---
+
+## 🤖 Open-Source AI Agent Standards: Read Here First
+
+Building autonomous agent workflows without accumulated technical debt or accidental leaks requires rigorous engineering discipline. Read our public standards:
+
+👉 **[MAGI LOOK HERE: AI Coding Foundations & Engineering Standards](MAGI_LOOK_HERE.md)**  
+👉 **[The Magi Bible: Architecture & Multi-Agent Collaboration](MAGI_BIBLE.md)**  
+
+Key Disciplines Codified:
+* **Rule 16 Hyper-Documentation:** Mandatory 4-line metadata headers, typed docstrings, and $\ge 25\%$ comment density.
+* **Standard Library Invariants ($0.00 Spend):** No external cloud APIs or brittle supply chains for baseline security.
+* **Adversarial Multi-Agent Friction:** Hard separation between implementing seats and reviewing seats.
+* **Zero-PII Public Gates:** Automated pre-export sieves protecting private keys, internal IPs, hostnames, and paths.
+
+---
 
 Real output of the guard on three commands (`score()` from `guard/rules.mjs`):
 
