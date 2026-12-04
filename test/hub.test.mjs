@@ -27,11 +27,63 @@ before(async () => {
 });
 after(() => hub.close());
 
-// Pins the auth gate: /api/* without a token is 401, and the ?t= query form (used by EventSource,
-// which cannot send headers) is accepted.
+// Pins the auth gate: /api/* without a token is 401; ?t= query auth is restricted strictly
+// to GET /api/stream (EventSource); other /api/* routes require Authorization: Bearer.
 test('api requires the token', async () => {
   assert.equal((await fetch(base + '/api/state')).status, 401);
-  assert.equal((await fetch(base + `/api/state?t=${TOKEN}`)).status, 200);
+  assert.equal((await fetch(base + `/api/state?t=${TOKEN}`)).status, 401);
+  assert.equal((await fetch(base + '/api/state', { headers: { Authorization: `Bearer ${TOKEN}` } })).status, 200);
+  const ctl = new AbortController();
+  try {
+    const streamRes = await fetch(base + `/api/stream?t=${TOKEN}`, { signal: ctl.signal });
+    assert.equal(streamRes.status, 200);
+    assert.equal(streamRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(streamRes.headers.get('x-frame-options'), 'DENY');
+    assert.equal(streamRes.headers.get('referrer-policy'), 'no-referrer');
+    assert.ok(streamRes.headers.get('content-security-policy'));
+  } finally {
+    ctl.abort();
+  }
+});
+
+// Pins HTTP security headers on static UI and JSON API responses, default loopback bind,
+// and Content-Type: application/json enforcement on /api/* POSTs.
+test('security headers, api JSON content-type, and default loopback bind', async () => {
+  const uiRes = await fetch(base + '/');
+  assert.equal(uiRes.status, 200);
+  assert.equal(uiRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(uiRes.headers.get('x-frame-options'), 'DENY');
+  assert.equal(uiRes.headers.get('referrer-policy'), 'no-referrer');
+  assert.match(uiRes.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+
+  const apiRes = await fetch(base + '/api/state', { headers: auth });
+  assert.equal(apiRes.status, 200);
+  assert.equal(apiRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(apiRes.headers.get('x-frame-options'), 'DENY');
+  assert.equal(apiRes.headers.get('referrer-policy'), 'no-referrer');
+  assert.ok(apiRes.headers.get('content-security-policy'));
+
+  // /api/* POST without application/json must be rejected with 415
+  const badCt = await fetch(base + '/api/decide', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'text/plain' },
+    body: '{}',
+  });
+  assert.equal(badCt.status, 415);
+  const badPairCt = await fetch(base + '/api/pair', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: '{}',
+  });
+  assert.equal(badPairCt.status, 415);
+
+  // Default host is 127.0.0.1 when omitted
+  const defaultHub = await startHub({ port: 0 });
+  try {
+    assert.equal(defaultHub.server.address().address, '127.0.0.1');
+  } finally {
+    await defaultHub.close();
+  }
 });
 
 // Scenario: reading a file inside the project is low risk. The hub must answer `allow` immediately

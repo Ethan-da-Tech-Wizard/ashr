@@ -22,8 +22,9 @@ before(async () => {
 after(() => hub.close());
 
 // Scenario: get a code from the localhost endpoint, redeem it for a token, use the token as Bearer header
-// and as ?t=, then try the same code again. The second redeem must fail (401, or 410) and a made-up token
-// must be 401. Why: one-time codes are what make a photographed QR useless.
+// (and confirm ?t= is rejected on /api/state while allowed on /api/stream), then try the same code again.
+// The second redeem must fail (401, or 410) and a made-up token must be 401. Why: one-time codes are what
+// make a photographed QR useless.
 test('pair code works once, then the session token opens /api/state', async () => {
   const { url } = await (await post('/hook/pair-code', {})).json();
   const code = new URL(url).searchParams.get('pair');
@@ -33,7 +34,13 @@ test('pair code works once, then the session token opens /api/state', async () =
   assert.equal(ok.status, 200);
   const { token } = await ok.json();
   assert.equal((await fetch(base + '/api/state', { headers: { Authorization: `Bearer ${token}` } })).status, 200);
-  assert.equal((await fetch(base + `/api/state?t=${token}`)).status, 200);
+  assert.equal((await fetch(base + `/api/state?t=${token}`)).status, 401);
+  const ctl = new AbortController();
+  try {
+    assert.equal((await fetch(base + `/api/stream?t=${token}`, { signal: ctl.signal })).status, 200);
+  } finally {
+    ctl.abort();
+  }
   const again = await post('/api/pair', { code });
   assert.ok([401, 410].includes(again.status));
   assert.equal((await fetch(base + '/api/state', { headers: { Authorization: 'Bearer nope' } })).status, 401);
@@ -48,7 +55,9 @@ test('several sessions can pair, each with its own token', async () => {
     tokens.push((await (await post('/api/pair', { code: new URL(url).searchParams.get('pair') })).json()).token);
   }
   assert.notEqual(tokens[0], tokens[1]);
-  for (const t of tokens) assert.equal((await fetch(base + `/api/state?t=${t}`)).status, 200);
+  for (const t of tokens) {
+    assert.equal((await fetch(base + '/api/state', { headers: { Authorization: `Bearer ${t}` } })).status, 200);
+  }
 });
 
 // Scenario: a hook POST with text/plain or no content type gets 415. Why: browsers can send those cross-site

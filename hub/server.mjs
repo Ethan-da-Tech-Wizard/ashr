@@ -24,8 +24,8 @@
 //   /api/* needs a Bearer token minted by one-time pairing; POST hooks must be JSON so
 //   browsers cannot send them cross-site without a CORS preflight.
 //
-// Known limits: binds to 0.0.0.0 by default so the phone can reach it on the LAN (pass
-//   `host` to restrict); no TLS (use the tunnel); no rate limit except on pairing (auth.mjs).
+// Known limits: binds to 127.0.0.1 by default (pass HOST or --host 0.0.0.0 to expose on the
+//   LAN); no TLS (use the tunnel); no rate limit except on pairing (auth.mjs).
 //
 // Run: `node hub/server.mjs` (or `npm start`). Test: `npm test` (test/hub*.test.mjs start
 //   the hub on an ephemeral port through startHub()).
@@ -71,6 +71,15 @@ const LOCAL = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const isLocalHook = (req) =>
   LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for'] && !req.headers['cf-connecting-ip'];
 
+// Baseline HTTP security headers applied to every response (JSON API, static UI, SSE).
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://github.com https://avatars.githubusercontent.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+};
+
 // Send a JSON response; no-store keeps proxies and browsers from caching state.
 /**
  * @param {http.ServerResponse} res
@@ -81,7 +90,7 @@ const isLocalHook = (req) =>
  */
 const send = (res, status, obj) => {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(body);
 };
 
@@ -112,16 +121,26 @@ function readJson(req) {
   });
 }
 
-// Accept a token as a Bearer header or as ?t= (needed because EventSource cannot set headers).
+// Authenticate an /api/* caller. Only GET /api/stream allows the ?t= query fallback (EventSource
+// cannot set custom headers); all other /api/* routes require Authorization: Bearer. Scoped worker
+// tokens (lacking '*' capability and not controller/admin) are rejected with 403 Forbidden.
 /**
  * @param {ReturnType<typeof createAuth>} auth - the hub's token store.
  * @param {http.IncomingMessage} req
- * @param {URL} url - parsed request URL (for the ?t= fallback).
- * @returns {boolean} whether the presented token is currently valid.
+ * @param {URL} url - parsed request URL (for the ?t= fallback on GET /api/stream).
+ * @param {boolean} allowQuery - true only for GET /api/stream.
+ * @returns {null | {status: 401|403, error: string}} null when authorized, else error status/message.
  */
-function tokenOk(auth, req, url) {
+function checkApiAuth(auth, req, url, allowQuery) {
   const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
-  return auth.valid(m ? m[1] : url.searchParams.get('t') ?? '');
+  const token = m ? m[1] : (allowQuery ? (url.searchParams.get('t') ?? '') : '');
+  const session = auth.getSession(token);
+  if (!session) return { status: 401, error: 'unauthorized' };
+  const caps = Array.isArray(session.capabilities) ? session.capabilities : [];
+  if (!caps.includes('*') && session.role !== 'controller' && session.role !== 'admin') {
+    return { status: 403, error: 'forbidden' };
+  }
+  return null;
 }
 
 // Serve files from app/. The resolved path must stay inside APP_DIR (blocks ../ traversal); directories map to index.html.
@@ -146,7 +165,7 @@ function serveStatic(res, pathname) {
   if (file !== APP_DIR && !file.startsWith(APP_DIR + path.sep)) return send(res, 403, { error: 'forbidden' });
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, { error: 'not found' });
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(data);
   });
 }
@@ -162,6 +181,7 @@ function serveStatic(res, pathname) {
 function openStream(ctx, req, res) {
   // no-transform stops Cloudflare from compressing (and so buffering) the stream.
   res.writeHead(200, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-store, no-transform',
     'Content-Encoding': 'identity', Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
   });
@@ -192,7 +212,7 @@ function openStream(ctx, req, res) {
  * @param {number} [options.port=7777] - TCP port; pass 0 in tests for an ephemeral port.
  * @param {string} [options.token=''] - fixed admin token (ASHR_TOKEN); empty means pairing only.
  * @param {number} [options.holdMs=110000] - how long a permission request waits for the phone.
- * @param {string} [options.host='0.0.0.0'] - bind address.
+ * @param {string} [options.host='127.0.0.1'] - bind address (loopback by default).
  * @param {(code: string, url: string) => void} [options.announce] - called when a pair code
  *   is issued through /hook/pair-code so the terminal can print it.
  * @param {(() => string)|null} [options.baseUrl] - supplies the public base URL for pairing links.
@@ -200,7 +220,7 @@ function openStream(ctx, req, res) {
  * @returns {Promise<{server: http.Server, ctx: object, token?: string, port: number, close: () => Promise<void>}>}
  *   resolves once listening; `close()` ends SSE clients, drops keep-alive sockets and stops.
  */
-export function startHub({ port = 7777, token = '', holdMs = 110_000, host = '0.0.0.0', announce = () => {}, baseUrl = null, owner = 'unknown' } = {}) {
+export function startHub({ port = 7777, token = '', holdMs = 110_000, host = '127.0.0.1', announce = () => {}, baseUrl = null, owner = 'unknown' } = {}) {
   const auth = createAuth({ fixedToken: token });
   const ctx = { state: createState({ holdMs, owner }), tmux, auth, port, announce, baseUrl };
   // Route table: POST path -> handler.
@@ -226,7 +246,13 @@ export function startHub({ port = 7777, token = '', holdMs = 110_000, host = '0.
           return send(res, 415, { error: 'content-type must be application/json' });
         }
       } else if (p.startsWith('/api/')) {
-        if (p !== '/api/pair' && !tokenOk(auth, req, url)) return send(res, 401, { error: 'unauthorized' });
+        if (p !== '/api/pair') {
+          const authErr = checkApiAuth(auth, req, url, req.method === 'GET' && p === '/api/stream');
+          if (authErr) return send(res, authErr.status, { error: authErr.error });
+        }
+        if (req.method === 'POST' && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
+          return send(res, 415, { error: 'content-type must be application/json' });
+        }
       } else if (req.method === 'GET') {
         return serveStatic(res, p);
       }
@@ -286,14 +312,24 @@ function printPairUrl(url) {
   catch { console.log('(install qrencode for a terminal QR code)'); }
 }
 
+// Extract optional --host <addr> or --host=<addr> CLI argument.
+function parseCliHost(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--host' && argv[i + 1]) return argv[i + 1];
+    if (argv[i].startsWith('--host=')) return argv[i].slice('--host='.length);
+  }
+  return '';
+}
+
 // Run as a script: start the hub with settings from environment variables.
 // import.meta.main is true only when this file is run directly, so tests can import
 // startHub without side effects.
 if (import.meta.main) {
   const port = Number(process.env.PORT) || 7777;
-  const hub = await startHub({ port, owner: resolveOwner(), token: process.env.ASHR_TOKEN || '',
+  const host = parseCliHost(process.argv.slice(2)) || process.env.HOST || '127.0.0.1';
+  const hub = await startHub({ port, host, owner: resolveOwner(), token: process.env.ASHR_TOKEN || '',
     baseUrl: () => publicBase(port), announce: (code, url) => printPairUrl(url) });
-  console.log(`\nashr hub on port ${hub.port}`);
+  console.log(`\nashr hub on http://${host}:${hub.port}`);
   // demo.sh prints its own code once the tunnel answers; skip ours to avoid two QRs.
   if (!process.env.ASHR_NO_START_CODE) {
     const code = hub.ctx.auth.newCode();

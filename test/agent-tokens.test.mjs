@@ -159,3 +159,125 @@ test('hub endpoints: /hook/agent-token issues, validates, and revokes tokens', a
     await hub.close();
   }
 });
+
+// Regression test: a minted worker token (capabilities: ['hook:permission', 'hook:event'])
+// must NOT be allowed to call controller /api/* endpoints (/api/decide, /api/say, /api/kill,
+// /api/state, /api/stream) — it must receive 403 Forbidden, while a paired controller/admin
+// token succeeds.
+test('worker agent tokens cannot bypass capabilities to call /api/* routes (403)', async () => {
+  const hub = await startHub({ port: 0, token: 'admin-fixed-token', host: '127.0.0.1', holdMs: 2000 });
+  const base = `http://127.0.0.1:${hub.port}`;
+
+  try {
+    // Mint a worker token
+    const issueRes = await fetch(`${base}/hook/agent-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agentId: 'claude-worker',
+        role: 'worker',
+        capabilities: ['hook:permission', 'hook:event'],
+      }),
+    });
+    assert.equal(issueRes.status, 200);
+    const { token: workerToken } = await issueRes.json();
+
+    // Also mint a legitimate paired controller token
+    const pairCodeRes = await fetch(`${base}/hook/pair-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const { url } = await pairCodeRes.json();
+    const pairRes = await fetch(`${base}/api/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: new URL(url).searchParams.get('pair') }),
+    });
+    assert.equal(pairRes.status, 200);
+    const { token: controllerToken } = await pairRes.json();
+
+    // Create a pending high-risk ask so /api/decide has a real askId to target
+    const pendingPerm = fetch(`${base}/hook/permission`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${workerToken}`,
+      },
+      body: JSON.stringify({
+        hook_event_name: 'PermissionRequest',
+        session_id: 'worker-sess',
+        agent: 'claude',
+        cwd: '/repo/wt',
+        tool_name: 'Bash',
+        tool_input: { command: 'rm -rf /repo/wt/dist' },
+      }),
+    }).then((r) => r.json());
+
+    let ask;
+    for (let i = 0; i < 50 && !ask; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      const st = await (await fetch(`${base}/api/state`, {
+        headers: { Authorization: `Bearer ${controllerToken}` },
+      })).json();
+      ask = st.asks[0];
+    }
+    assert.ok(ask, 'pending ask appeared');
+
+    const workerHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${workerToken}`,
+    };
+
+    // Worker token MUST get 403 Forbidden on /api/decide, /api/say, /api/kill, /api/state, /api/stream
+    const decideRes = await fetch(`${base}/api/decide`, {
+      method: 'POST',
+      headers: workerHeaders,
+      body: JSON.stringify({ askId: ask.id, behavior: 'allow' }),
+    });
+    assert.equal(decideRes.status, 403);
+
+    const sayRes = await fetch(`${base}/api/say`, {
+      method: 'POST',
+      headers: workerHeaders,
+      body: JSON.stringify({ sessionId: ask.sessionId, text: 'hello' }),
+    });
+    assert.equal(sayRes.status, 403);
+
+    const killRes = await fetch(`${base}/api/kill`, {
+      method: 'POST',
+      headers: workerHeaders,
+      body: JSON.stringify({ sessionId: ask.sessionId }),
+    });
+    assert.equal(killRes.status, 403);
+
+    const stateRes = await fetch(`${base}/api/state`, {
+      headers: { Authorization: `Bearer ${workerToken}` },
+    });
+    assert.equal(stateRes.status, 403);
+
+    const streamRes = await fetch(`${base}/api/stream?t=${encodeURIComponent(workerToken)}`);
+    assert.equal(streamRes.status, 403);
+
+    // Controller token succeeds on /api/decide (and admin token succeeds on /api/state)
+    const adminState = await fetch(`${base}/api/state`, {
+      headers: { Authorization: 'Bearer admin-fixed-token' },
+    });
+    assert.equal(adminState.status, 200);
+
+    const controllerDecide = await fetch(`${base}/api/decide`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${controllerToken}`,
+      },
+      body: JSON.stringify({ askId: ask.id, behavior: 'deny', message: 'blocked by controller' }),
+    });
+    assert.equal(controllerDecide.status, 200);
+
+    const resolved = await pendingPerm;
+    assert.equal(resolved.hookSpecificOutput.decision.behavior, 'deny');
+  } finally {
+    await hub.close();
+  }
+});
